@@ -171,6 +171,13 @@ describe("processHoldings", () => {
     expect(result[0].type).toBe("crypto");
   });
 
+  it("classifies Nano (XNO) as type crypto", () => {
+    const result = processHoldings([
+      makeAccount({ holdings: [makeHolding({ symbol: "xno", description: "Nano" })] }),
+    ]);
+    expect(result[0].type).toBe("crypto");
+  });
+
   it("classifies a known ETF ticker as type etf", () => {
     const result = processHoldings([makeAccount({ holdings: [makeHolding({ symbol: "VOO" })] })]);
     expect(result[0].type).toBe("etf");
