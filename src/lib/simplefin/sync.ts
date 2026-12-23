@@ -20,7 +20,7 @@ import { withHousehold } from "@/lib/household-context";
 // static lists cover the tickers common enough to be worth a dedicated
 // allocation bucket. Anything we cannot place -- an unlisted ticker, or no
 // ticker at all -- falls back to "other" rather than being guessed at.
-const KNOWN_CRYPTO_SYMBOLS = new Set(["BTC", "ETH", "SOL", "DOGE", "LTC", "BCH", "ADA", "XRP", "USDC", "USDT"]);
+const KNOWN_CRYPTO_SYMBOLS = new Set(["BTC", "ETH", "SOL", "DOGE", "LTC", "BCH", "ADA", "XRP", "XNO", "USDC", "USDT"]);
 const KNOWN_BOND_SYMBOLS = new Set(["BND", "AGG", "TLT", "IEF", "SHY", "LQD", "HYG", "MUB", "BNDX", "VCIT", "VCSH"]);
 const KNOWN_ETF_SYMBOLS = new Set([
   "VOO", "VTI", "SPY", "IVV", "QQQ", "QQQM", "VXUS", "VUG", "VYM", "VEA", "VWO",
