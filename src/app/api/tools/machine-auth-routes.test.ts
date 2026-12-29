@@ -5,6 +5,9 @@ const mocks = vi.hoisted(() => ({
   getToolAccounts: vi.fn(),
   getToolDebtSummary: vi.fn(),
   getToolTransactions: vi.fn(),
+  getTransactions: vi.fn(),
+  getTransactionSummary: vi.fn(),
+  getCategories: vi.fn(),
   getToolSpendingSummary: vi.fn(),
   getToolCashFlowSummary: vi.fn(),
   getToolSpendingComparison: vi.fn(),
@@ -23,7 +26,10 @@ vi.mock("@/queries/accounts", () => ({
 }));
 vi.mock("@/queries/transactions", () => ({
   getToolTransactions: mocks.getToolTransactions,
+  getTransactions: mocks.getTransactions,
+  getTransactionSummary: mocks.getTransactionSummary,
 }));
+vi.mock("@/queries/categories", () => ({ getCategories: mocks.getCategories }));
 vi.mock("@/queries/reports", () => ({
   getToolSpendingSummary: mocks.getToolSpendingSummary,
   getToolCashFlowSummary: mocks.getToolCashFlowSummary,
@@ -37,6 +43,8 @@ const CASES = [
   ["spending summary", "/api/tools/spending-summary", () => import("./spending-summary/route")],
   ["cash-flow summary", "/api/tools/cash-flow-summary", () => import("./cash-flow-summary/route")],
   ["debt summary", "/api/tools/debt-summary", () => import("./debt-summary/route")],
+  ["review queue", "/api/tools/review-queue", () => import("./review-queue/route")],
+  ["categories", "/api/tools/categories", () => import("./categories/route")],
   [
     "spending comparison",
     "/api/tools/spending-comparison?dateFrom=2026-09-01&dateTo=2026-09-30&comparisonDateFrom=2026-08-01&comparisonDateTo=2026-08-31",
@@ -64,6 +72,9 @@ describe("machine authentication on the trusted finance routes", () => {
       transactions: [],
       nextCursor: null,
     });
+    mocks.getTransactions.mockResolvedValue({ rows: [], nextCursor: null });
+    mocks.getTransactionSummary.mockResolvedValue({ count: 0 });
+    mocks.getCategories.mockResolvedValue([]);
     mocks.getToolSpendingSummary.mockResolvedValue({
       dateFrom: "2026-07-01",
       dateTo: "2026-09-30",
@@ -120,16 +131,16 @@ describe("machine authentication on the trusted finance routes", () => {
     );
     expect(mocks.getHouseholdId).not.toHaveBeenCalled();
   });
-  it("rejects malformed bearer auth before validating query parameters", async () => {
-    const { GET } = await import("./transactions/route");
-    const response = await GET(
-      new Request("http://localhost/api/tools/transactions?limit=invalid", {
-        headers: {
-          Authorization: "Bearer malformed token",
-          Cookie: "better-auth.session_token=must-not-be-used",
-        },
-      }),
-    );
+  it.each(CASES)("rejects malformed bearer auth for %s before validation", async (_name, path, load) => {
+    const { GET } = await load();
+    const url = new URL(path, "http://localhost");
+    url.searchParams.set("limit", "invalid");
+    const response = await GET(new Request(url, {
+      headers: {
+        Authorization: "Bearer malformed token",
+        Cookie: "better-auth.session_token=must-not-be-used",
+      },
+    }));
 
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({
@@ -137,7 +148,40 @@ describe("machine authentication on the trusted finance routes", () => {
       message: "Unauthorized",
     });
     expect(mocks.getHouseholdId).not.toHaveBeenCalled();
-    expect(mocks.getToolTransactions).not.toHaveBeenCalled();
+    expect(mocks.withReadOnlyHousehold).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "limit=0",
+    "limit=51",
+    "limit=1.5",
+    "limit=10&limit=20",
+    "cursor=",
+    "cursor=not-a-cursor",
+    `cursor=${encodeURIComponent(Buffer.from('{"date":"2026-02-30","id":"txn"}').toString("base64"))}`,
+    `cursor=${encodeURIComponent(Buffer.from('{"date":"2026-02-28","id":"txn"}').toString("base64") + "!")}`,
+    "cursor=one&cursor=two",
+    "dateFrom=2026-09-01",
+    "householdId=other",
+  ])("rejects invalid review queue parameters (%s)", async (query) => {
+    const { GET } = await import("./review-queue/route");
+    const response = await GET(new Request(`http://localhost/api/tools/review-queue?${query}`, {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    }));
+
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "invalid_request", message: expect.any(String) });
+    expect(mocks.withReadOnlyHousehold).not.toHaveBeenCalled();
+  });
+
+  it("rejects household overrides for categories", async () => {
+    const { GET } = await import("./categories/route");
+    const response = await GET(new Request("http://localhost/api/tools/categories?householdId=other", {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    }));
+
+    expect(response.status).toBe(400);
+    expect(mocks.withReadOnlyHousehold).not.toHaveBeenCalled();
   });
 
 });

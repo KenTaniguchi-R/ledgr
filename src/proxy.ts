@@ -11,7 +11,7 @@ export function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // Only these six routes may use machine bearer authentication. Let every
+  // Only allowlisted finance routes may use machine bearer authentication. Let every
   // Authorization value reach the route so malformed/invalid credentials get
   // a JSON 401 there; all other routes retain cookie-only proxy protection.
   if (isFinanceToolPath(pathname) && request.headers.has("Authorization")) {
