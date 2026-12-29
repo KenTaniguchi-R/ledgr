@@ -12,9 +12,8 @@ concurrency:
 jobs:
   test:
     name: typecheck · lint · test
-    runs-on: [self-hosted, macmini]
-    # Self-hosted runner: never execute a fork PR's code here. Only run for
-    # direct pushes (already require write access) or PRs from this same repo.
+    runs-on: ubuntu-latest
+    # Run direct pushes and pull requests from this repository only.
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: actions/checkout@v7
@@ -22,60 +21,30 @@ jobs:
       - uses: pnpm/action-setup@v6
         with:
           version: 11.5.2
-          # Self-hosted runners share one $HOME, and the action clears its
-          # install dir before writing to it. With the default ~/setup-pnpm that
-          # `rmdir` is shared by every job on the box, so two jobs from
-          # different refs starting together race and leave it half-removed —
-          # `ENOTEMPTY ... rmdir .../store/v11/files/03` — after which later
-          # jobs fail at setup or, once store files are gone, at `pnpm install`
-          # with ERR_PNPM_ENOENT. All of it before a single test runs.
-          #
-          # The workflow's concurrency group is keyed on github.ref, so it
-          # serialises one branch and does nothing across branches — exactly the
-          # case that collides.
-          #
-          # runner.temp is per-job and cleaned up by the runner, so there is no
-          # shared directory left to race on. `standalone` additionally avoids
-          # building the node_modules layout. See #125.
+          # Keep pnpm setup isolated in the job's temporary directory.
           dest: ${{ runner.temp }}/setup-pnpm
           standalone: true
 
-      # No `cache: pnpm` on purpose. The runner is self-hosted, so the pnpm
-      # store already persists in $HOME between jobs (see --store-dir below) — actions/cache would
-      # round-trip a tarball over the network for zero benefit. Measured cost
-      # when it was enabled: up to 79s in the post-job cache save, longer than
-      # the test step it was meant to speed up.
       - uses: actions/setup-node@v7
         with:
           node-version: 24
 
-      # --store-dir keeps the package cache on a stable path. The install dir
-      # above is per-job and disposable; the store must not be, or every job
-      # re-downloads ~1100 packages. A shared content-addressed store is
-      # pnpm's normal mode and is safe for concurrent readers — it was only
-      # fragile here because it happened to sit inside the directory the
-      # action clears.
       - run: pnpm install --frozen-lockfile --store-dir ~/.pnpm-store
 
       - run: pnpm typecheck
 
       - run: pnpm lint
 
-      # Integration tests start Postgres via testcontainers; Docker runs on the
-      # self-hosted runner. No secrets required.
+      # Integration tests start Postgres via testcontainers using runner Docker.
+      # No secrets required.
       - run: pnpm test
 
   mutation:
     name: mutation (diff)
-    runs-on: [self-hosted, macmini]
-    # Runs only after `test` releases its runner. Mutation is non-blocking, but
-    # a wide diff can keep Stryker busy for 30+ min (observed on a 9-file diff),
-    # and while it held the runner the *blocking* typecheck/lint/test jobs of
-    # every other PR queued behind a job nobody gates on. Ordering it after test
-    # keeps the blocking checks first without giving up the self-hosted runner.
+    runs-on: ubuntu-latest
+    # Run after the primary checks pass; mutation testing remains non-blocking.
     needs: test
-    # Self-hosted runner: never execute a fork PR's code here — only PRs from
-    # this same repo (see the test job's comment for why).
+    # Only run pull requests from this repository.
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     # Diff-scoped: only the source files changed in the PR are mutated, so runs
     # take minutes instead of a full cold sweep. Non-blocking (reports only):
@@ -92,21 +61,7 @@ jobs:
       - uses: pnpm/action-setup@v6
         with:
           version: 11.5.2
-          # Self-hosted runners share one $HOME, and the action clears its
-          # install dir before writing to it. With the default ~/setup-pnpm that
-          # `rmdir` is shared by every job on the box, so two jobs from
-          # different refs starting together race and leave it half-removed —
-          # `ENOTEMPTY ... rmdir .../store/v11/files/03` — after which later
-          # jobs fail at setup or, once store files are gone, at `pnpm install`
-          # with ERR_PNPM_ENOENT. All of it before a single test runs.
-          #
-          # The workflow's concurrency group is keyed on github.ref, so it
-          # serialises one branch and does nothing across branches — exactly the
-          # case that collides.
-          #
-          # runner.temp is per-job and cleaned up by the runner, so there is no
-          # shared directory left to race on. `standalone` additionally avoids
-          # building the node_modules layout. See #125.
+          # Keep pnpm setup isolated in the job's temporary directory.
           dest: ${{ runner.temp }}/setup-pnpm
           standalone: true
 
@@ -115,12 +70,6 @@ jobs:
         with:
           node-version: 24
 
-      # --store-dir keeps the package cache on a stable path. The install dir
-      # above is per-job and disposable; the store must not be, or every job
-      # re-downloads ~1100 packages. A shared content-addressed store is
-      # pnpm's normal mode and is safe for concurrent readers — it was only
-      # fragile here because it happened to sit inside the directory the
-      # action clears.
       - run: pnpm install --frozen-lockfile --store-dir ~/.pnpm-store
 
       - name: Mutation test changed files
