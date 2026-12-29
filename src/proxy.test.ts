@@ -56,6 +56,8 @@ describe("finance tool bearer proxy bypass", () => {
     "/api/tools/cash-flow-summary",
     "/api/tools/debt-summary",
     "/api/tools/spending-comparison",
+    "/api/tools/review-queue",
+    "/api/tools/categories",
   ];
 
   it.each(paths)("lets Authorization reach route authentication for %s", (path) => {
@@ -65,16 +67,20 @@ describe("finance tool bearer proxy bypass", () => {
     expect(response.status).toBe(200);
   });
 
-  it("does not make another API route bearer-accessible", () => {
+  it.each([
+    "/api/search",
+    "/api/tools/review-queue/other",
+    "/api/tools/categories-export",
+  ])("does not make %s bearer-accessible", (path) => {
     const response = proxy(
-      requestFor("/api/search", { Authorization: "Bearer machine-token" }),
+      requestFor(path, { Authorization: "Bearer machine-token" }),
     );
     expect(response.status).toBe(307);
     expect(response.headers.get("location")).toContain("/login");
   });
 
-  it("retains the browser login redirect without Authorization", () => {
-    const response = proxy(requestFor("/api/tools/accounts"));
+  it.each(paths)("retains the browser login redirect without Authorization for %s", (path) => {
+    const response = proxy(requestFor(path));
     expect(response.status).toBe(307);
     expect(response.headers.get("location")).toContain("/login");
   });

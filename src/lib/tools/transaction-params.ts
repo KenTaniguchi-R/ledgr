@@ -1,6 +1,6 @@
 import type { TransactionFilters } from "@/queries/transactions";
 import { todayDateString } from "@/lib/date-utils";
-import { decodeCursor } from "@/lib/query-helpers";
+import { decodeCursor, encodeCursor } from "@/lib/query-helpers";
 
 const ALLOWED_PARAMS = new Set([
   "dateFrom",
@@ -136,4 +136,29 @@ export function parseToolTransactionParams(
       cursor,
     },
   };
+}
+
+export function parseToolReviewQueueParams(params: URLSearchParams) {
+  for (const key of params.keys()) {
+    if ((key !== "limit" && key !== "cursor") || params.getAll(key).length !== 1) {
+      return { success: false, message: "Only limit and cursor are supported, once each" } as const;
+    }
+  }
+
+  const limitParam = params.get("limit") ?? "25";
+  const limit = Number(limitParam);
+  if (!/^[1-9]\d*$/.test(limitParam) || limit > 50) {
+    return { success: false, message: "limit must be an integer from 1 to 50" } as const;
+  }
+
+  const cursor = params.get("cursor");
+  if (cursor !== null) {
+    const decoded = cursor.length <= MAX_CURSOR_LENGTH ? decodeCursor(cursor) : null;
+    if (!decoded || !isCalendarDate(decoded.date) || !isIdentifier(decoded.id)
+      || decoded.id.includes("\0") || encodeCursor(decoded.date, decoded.id) !== cursor) {
+      return { success: false, message: "cursor is invalid" } as const;
+    }
+  }
+
+  return { success: true, data: { limit, cursor } } as const;
 }
