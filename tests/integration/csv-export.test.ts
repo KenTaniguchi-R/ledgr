@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeAll, afterAll } from "vitest";
+import { describe, test, expect, beforeAll, afterAll, vi } from "vitest";
 import { createTestDb } from "./setup";
 import {
   insertAccount,
@@ -69,6 +69,8 @@ function records(csv: string): Array<Record<string, string>> {
 }
 
 beforeAll(async () => {
+  // Fixtures encrypt mock provider credentials; never depend on a host or production key.
+  vi.stubEnv("ENCRYPTION_KEY", "ab".repeat(32));
   ({ db, close } = await createTestDb());
 
   ({ householdId } = await insertHousehold(db));
@@ -161,7 +163,11 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await close();
+  try {
+    await close?.();
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 describe("transaction CSV export", () => {
