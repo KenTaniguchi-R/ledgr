@@ -1,25 +1,15 @@
 import pg from "pg";
 
-// Runs after migrations, before the server starts (docker-entrypoint.sh).
-//
-// The app's runtime DB connection needs to be a non-superuser, non-BYPASSRLS
-// role for RLS policies (see docs/rls-pilot.md) to have any effect at all —
-// superusers, including the POSTGRES_USER role docker-compose.yml creates,
-// skip RLS unconditionally. Migrations keep running as that superuser
-// (DATABASE_URL) since they need full DDL privileges; this script
-// provisions a separate restricted role from APP_DATABASE_URL's credentials
-// and grants it exactly what the app needs on the tables migrations just
-// created.
+// Runs after migrations, before the server starts. RLS requires a separate
+// restricted runtime role because the database owner bypasses RLS on owned
+// tables. Docker creates the role from APP_DATABASE_URL credentials; NixOS
+// pre-provisions its role for passwordless peer authentication.
 //
 // Optional: if APP_DATABASE_URL isn't set, this is a no-op — the app falls
 // back to DATABASE_URL (src/db/index.ts) and behaves exactly as before RLS
 // existed, just without any enforcement.
 //
-// Idempotent and safe to run on every boot: creates the role only if
-// missing, always re-applies its password (so a rotated POSTGRES_PASSWORD
-// takes effect) and grants, and sets default privileges so tables added by
-// *future* migrations are automatically readable by this role without
-// needing this script to change.
+// Reapplies grants on startup and sets default privileges for future migrations.
 
 const APP_DATABASE_URL = process.env.APP_DATABASE_URL;
 
@@ -34,14 +24,15 @@ if (!process.env.DATABASE_URL) {
   process.exit(1);
 }
 
-let appUser, appPassword;
+let appUser, appPassword, peer;
 try {
   const parsed = new URL(APP_DATABASE_URL);
   appUser = decodeURIComponent(parsed.username);
   appPassword = decodeURIComponent(parsed.password);
-  if (!appUser || !appPassword) throw new Error("missing username or password");
+  peer = !appPassword && parsed.searchParams.get("host")?.startsWith("/");
+  if (!appUser || (!appPassword && !peer)) throw new Error("missing username or password");
 } catch (err) {
-  console.error(`ERROR: could not parse username/password out of APP_DATABASE_URL: ${err.message}`);
+  console.error(`ERROR: invalid APP_DATABASE_URL credentials: ${err.message}`);
   process.exit(1);
 }
 
@@ -56,8 +47,17 @@ try {
   try {
     await client.query("BEGIN");
 
-    const { rows } = await client.query("SELECT 1 FROM pg_roles WHERE rolname = $1", [appUser]);
-    if (rows.length === 0) {
+    const { rows: [role] } = await client.query(
+      `SELECT rolcanlogin AND NOT (rolsuper OR rolbypassrls OR rolcreatedb OR rolcreaterole OR rolreplication)
+         AND NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member = pg_roles.oid) AS restricted
+       FROM pg_roles WHERE rolname = $1`,
+      [appUser],
+    );
+    if (peer) {
+      if (!role?.restricted || appUser === client.user) {
+        throw new Error("The pre-provisioned socket app role must be a separate, restricted login.");
+      }
+    } else if (!role) {
       await client.query(
         `CREATE ROLE ${client.escapeIdentifier(appUser)} LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD ${client.escapeLiteral(appPassword)}`,
       );
