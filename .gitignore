@@ -9,6 +9,8 @@ out/
 # Build
 dist/
 build/
+/result
+/result-*
 
 # Environment & secrets
 .env

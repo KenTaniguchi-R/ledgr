@@ -1,15 +1,12 @@
 #!/bin/sh
-# Sourced by docker-entrypoint.sh before migrations run.
+# Sourced by the deployment launcher before the server starts.
 #
 # Resolves ENCRYPTION_KEY and BETTER_AUTH_SECRET, in order of preference:
 #   1. Environment variable (always wins — power users, key rotation setups)
 #   2. File persisted in LEDGR_DATA_DIR (auto-generated on first boot)
 #
-# LEDGR_DATA_DIR is the persistence contract: whoever mounts durable storage
-# declares it (docker-compose.yml sets it alongside the appdata volume).
-# When it is unset there is nowhere safe to keep a generated encryption key,
-# so the script refuses to boot rather than mint a key that vanishes with the
-# container and takes all encrypted data (Plaid tokens, API keys) with it.
+# LEDGR_DATA_DIR must point at durable storage. Without it, the script refuses
+# to mint an ephemeral encryption key that would strand encrypted data.
 
 KEY_FILE="$LEDGR_DATA_DIR/encryption-key"
 AUTH_SECRET_FILE="$LEDGR_DATA_DIR/auth-secret"
@@ -68,9 +65,7 @@ else
   echo "  This key encrypts sensitive data (Plaid tokens, API keys)." >&2
   echo "  Losing it means losing access to all encrypted data." >&2
   echo "" >&2
-  echo "  Either use the provided docker-compose.yml (which mounts a data" >&2
-  echo "  volume and sets LEDGR_DATA_DIR so a key is generated and persisted" >&2
-  echo "  automatically), or generate one and add it to your .env file:" >&2
+  echo "  Configure a persistent LEDGR_DATA_DIR or provide a permanent key:" >&2
   echo "" >&2
   echo "    openssl rand -hex 32" >&2
   echo "" >&2

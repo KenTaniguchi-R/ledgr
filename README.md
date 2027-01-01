@@ -80,6 +80,8 @@ docker compose up -d
 
 Visit `http://localhost:4200`, create an account, and start exploring.
 
+On NixOS, you can [run Ledgr natively](#nixos-optional) instead of using Docker Compose.
+
 On first boot, Ledgr generates an encryption key and session secret and stores them in the app data volume. **Back up that volume (or the `/data/encryption-key` file) along with your database** — losing the key means losing access to encrypted data like Plaid and SimpleFIN tokens. Prefer to manage the key yourself? Set `ENCRYPTION_KEY` in a `.env` file (see [Configuration](#configuration)) and it takes precedence.
 
 > Add your Plaid keys to `.env` to enable bank sync — see [Connect Your Bank](#connect-your-bank) below (or skip the keys and use [SimpleFIN](#or-connect-via-simplefin)). The app works without either via CSV import.
@@ -220,6 +222,38 @@ docker compose up -d
 
 Migrations run automatically on container startup.
 
+## NixOS (optional)
+
+The module supports x86-64 NixOS. It starts local PostgreSQL 18, runs migrations before Ledgr starts, and uses a separate, restricted database role for the app. If you already run PostgreSQL on the host, check its major version and authentication settings first. Upgrade an older cluster before pointing PostgreSQL 18 at it.
+
+1. Add `inputs.ledgr.url = "github:KenTaniguchi-R/ledgr";` to your host flake. Add `inputs.ledgr.nixosModules.default` to the host's NixOS modules.
+2. Set `services.ledgr.enable = true;` in the host configuration. To supply secrets or integration settings, set `services.ledgr.environmentFile = "/run/secrets/ledgr.env";` and keep the file root-readable only, outside the Nix store.
+3. Run `sudo nixos-rebuild switch --flake .#your-host`, then open `http://localhost:4200`. Check startup with `sudo journalctl -u ledgr-migrate -u ledgr -b`.
+
+The default bind address is `127.0.0.1`. For remote access, put an HTTPS reverse proxy on the same host and set `services.ledgr.baseUrl` to the public origin. Forward the original host and scheme. The module does not open firewall ports.
+
+Ledgr generates an encryption key and session secret in `/var/lib/ledgr` unless you supply them. Back up that directory and your secret file together with the database. To update, run `nix flake update ledgr` in the host flake directory and rebuild the host.
+
+### Move from Docker Compose to NixOS
+
+1. From the **old** deployment directory, stop the app and dump the database. Back up the old app volume and `.env`; keep them intact until the new install works.
+
+   ```bash
+   docker compose stop app
+   umask 077
+   docker compose exec -T db pg_dump -U ledgr -Fc ledgr > ledgr.dump
+   ```
+
+2. Enable the Ledgr module on the destination with `systemd.services.ledgr.enable = false;` temporarily set. Rebuild to create the database and service accounts without starting Ledgr.
+3. Restore into the **empty** destination database as its owner, using PostgreSQL 18's `pg_restore` from a Nix shell or the host:
+
+   ```bash
+   sudo -u ledgr pg_restore -h /run/postgresql -d ledgr --no-owner --no-acl --exit-on-error --single-transaction < ledgr.dump
+   ```
+
+4. Put the original effective `ENCRYPTION_KEY`, all configured `ENCRYPTION_KEY_V*` keys, and `BETTER_AUTH_SECRET` in the new runtime environment file. If they were generated automatically, the original key and session secret are `/data/encryption-key` and `/data/auth-secret` in the old app volume. Copy integration settings separately, not the old database URLs. Keep the public hostname if you use passkeys.
+5. Remove the temporary systemd override and rebuild. Verify login, data, and an existing encrypted integration before retiring the old volumes. Reconcile any new writes before rolling back.
+
 ## Configuration
 
 | Variable | Required | Default | Description |
@@ -249,6 +283,8 @@ See [`.env.example`](.env.example) for all options.
 - [Node.js](https://nodejs.org/) 24+
 - [pnpm](https://pnpm.io/) 10+
 - PostgreSQL 18 (or `pnpm dev:db` to start one in Docker)
+
+`nix develop` supplies these tools on x86-64 Linux. If you already have PostgreSQL running natively, provide `DATABASE_URL` and run `pnpm db:migrate` and `pnpm dev` instead of `pnpm dev:setup`. The existing Testcontainers suite still uses Docker.
 
 ### Setup
 
